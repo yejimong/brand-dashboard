@@ -158,7 +158,13 @@ header{background:var(--canvas)}
 .network-pill.light{color:#161413}
 .network-region-total :is(th,td){background:#ddd9d4;font-weight:800}
 @media(max-width:760px){.network-map-grid{grid-template-columns:1fr}}
-.store-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.store-filters{display:grid;grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr));gap:10px}
+.store-secondary-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px;align-items:start}
+.store-secondary-filters label{display:block;font-size:14px;font-weight:800;margin-bottom:6px}
+.store-secondary-filters select{width:100%}
+.store-filters .dates select{min-width:0;flex:1}
+.store-secondary-filters .store-search{margin-top:0;max-width:none}
+@media(max-width:700px){.store-filters,.store-secondary-filters{grid-template-columns:1fr}}
 .store-filters label{display:block;font-size:14px;font-weight:800;margin-bottom:8px}
 .store-filters select{width:100%}
 .store-filters select,.store-search input,.store-search button{font-size:14px}
@@ -427,11 +433,12 @@ table{font-size:14px;line-height:1.4}th{font-size:13px}
   <div class="panel search-panel">
   <div class="sectionhead"><h2 id="store-heading">매장별 손익계산서 확인하기</h2></div>
   <div class="store-filters">
-    <div><label for="store-month">월 설정</label><select id="store-month"></select></div>
+    <div><label id="store-period-label">기간 설정</label><div class="dates" role="group" aria-labelledby="store-period-label"><select id="store-start" aria-label="매장 시작월"></select><span aria-hidden="true">~</span><select id="store-end" aria-label="매장 종료월"></select></div></div>
     <div><label for="store-brand">브랜드 설정</label><select id="store-brand"></select></div>
     <div><label for="store-channel">유통망 설정</label><select id="store-channel"></select></div>
-    <div><label for="store-id">매장 설정</label><select id="store-id"></select></div>
   </div>
+  <div class="store-secondary-filters">
+    <div><label for="store-id">매장 설정</label><select id="store-id"></select></div>
   <div class="store-search">
     <label for="store-query">매장명 검색</label>
     <form id="store-search-form" class="store-search-line" role="search">
@@ -439,6 +446,7 @@ table{font-size:14px;line-height:1.4}th{font-size:13px}
       <button type="submit" class="search-button">검색</button>
     </form>
     <div class="store-results" id="store-results"></div>
+  </div>
   </div>
   </div>
   <div class="store-layout" id="store-layout">
@@ -817,8 +825,13 @@ function setStoreOptions(id, entries, placeholder, preferred) {
   control.disabled = !entries.length;
 }
 function refreshStoreFilters(selection) {
-  setStoreOptions('store-month',[...months].reverse().map(month =>
-    [month,month.slice(2,4)+'년 '+Number(month.slice(4))+'월']));
+  const monthOptions = [...months].reverse().map(month =>
+    [month,month.slice(2,4)+'년 '+Number(month.slice(4))+'월']);
+  setStoreOptions('store-start',monthOptions);
+  setStoreOptions('store-end',monthOptions);
+  if($('store-start').value > $('store-end').value) $('store-start').value = $('store-end').value;
+  for(const item of $('store-start').options) item.disabled = item.value > $('store-end').value;
+  for(const item of $('store-end').options) item.disabled = item.value < $('store-start').value;
   const rows = searchableStoreRows();
   const brands = new Set(rows.map(row => row[1]));
   setStoreOptions('store-brand',Object.entries(selectedBrands).filter(([code]) => brands.has(code)),null,selection?.brand);
@@ -841,8 +854,11 @@ function refreshStoreFilters(selection) {
   renderStatement();
 }
 function searchableStoreRows() {
-  return (rowsByMonth.get($('store-month').value) || [])
+  return storeRowsInPeriod($('store-start').value,$('store-end').value)
     .filter(row => Object.hasOwn(selectedBrands,row[1]) && row[2] && row[3] && row[5]);
+}
+function storeRowsInPeriod(start,end) {
+  return months.filter(month => month >= start && month <= end).flatMap(month => rowsByMonth.get(month));
 }
 function renderStoreSearch() {
   const query = $('store-query').value.trim().normalize('NFC').toLowerCase();
@@ -857,7 +873,7 @@ function renderStoreSearch() {
   }
   const ordered = [...matches.values()].sort((a,b) => a.name.localeCompare(b.name,'ko'));
   if(!ordered.length) {
-    results.textContent = '이 달에 일치하는 매장이 없습니다.';
+    results.textContent = '선택 기간에 일치하는 매장이 없습니다.';
     return;
   }
   const label = row => selectedBrands[row.brand]+' / '+row.channel+' / '+row.name;
@@ -901,7 +917,7 @@ function storeAmounts(rows) {
   return [...amounts,labor,fees,amounts[1]-amounts[2]].map(value => Number.isFinite(value) ? value : null);
 }
 function renderStatement() {
-  const month = $('store-month').value, brand = $('store-brand').value;
+  const start = $('store-start').value, end = $('store-end').value, brand = $('store-brand').value;
   const channel = $('store-channel').value, id = $('store-id').value;
   const currentRows = searchableStoreRows().filter(row => row[1] === brand && row[2] === id &&
     (detailNames[row[5]] || row[5]) === channel);
@@ -909,10 +925,15 @@ function renderStatement() {
   const selection = JSON.stringify([brand,channel,id]);
   if(statementSelection !== selection || !current) statementMetric = null;
   statementSelection = selection;
-  const previousMonth = String(Number(month)-100);
-  const prior = current ? storeAmounts((rowsByMonth.get(previousMonth) || []).filter(row => row[1] === brand && row[2] === id)) : null;
-  $('statement-prior').textContent = month ? '전년 · '+monthLabel(previousMonth) : '전년';
-  $('statement-current').textContent = month ? '당해 · '+monthLabel(month) : '당해';
+  const previousStart = start ? monthCode(monthNumber(start)-12) : '';
+  const previousEnd = end ? monthCode(monthNumber(end)-12) : '';
+  const periodLabel = (first,last) => first ? monthLabel(first)+(first === last ? '' : ' ~ '+monthLabel(last)) : '';
+  const periodComplete = (first,last) => first && last &&
+    months.filter(month => month >= first && month <= last).length === monthNumber(last)-monthNumber(first)+1;
+  const prior = current && periodComplete(start,end) && periodComplete(previousStart,previousEnd) ?
+    storeAmounts(storeRowsInPeriod(previousStart,previousEnd).filter(row => row[1] === brand && row[2] === id)) : null;
+  $('statement-prior').textContent = start ? '전년 · '+periodLabel(previousStart,previousEnd) : '전년';
+  $('statement-current').textContent = start ? '당해 · '+periodLabel(start,end) : '당해';
   const cell = (text,tone='') => '<td class="'+tone+'">'+(current ? text : '')+'</td>';
   $('statement-rows').innerHTML = statementItems.map(([label,index,style='']) => {
     const previous = prior?.[index] ?? null, value = current?.[index] ?? null;
@@ -929,7 +950,7 @@ function renderStatement() {
       cell(thousand(value),profit ? thousandTone(value) : '')+cell(pct(currentRate),profit ? rateClass(currentRate) : '')+
       cell(change(growth,pct),rateClass(growth))+cell(signed(gap,thousand),thousandTone(gap))+'</tr>';
   }).join('');
-  renderProfitStamp(current?.[6],prior?.[6],month,selection);
+  renderProfitStamp(current?.[6],prior?.[6],start+'~'+end,selection);
   renderStoreHistory(brand,id);
   drawStoreLink();
 }
@@ -1040,7 +1061,7 @@ function showDashboardTab(active) {
   if(active === 'store') drawStoreLink();
   if(active === 'brand') {renderSparks();renderTrend();}
 }
-for(const id of ['store-month','store-brand','store-channel']) $(id).addEventListener('change',() => {
+for(const id of ['store-start','store-end','store-brand','store-channel']) $(id).addEventListener('change',() => {
   storeSearched = false;
   refreshStoreFilters();
 });
